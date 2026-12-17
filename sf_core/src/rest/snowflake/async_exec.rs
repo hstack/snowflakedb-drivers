@@ -7,7 +7,7 @@ use crate::rest::snowflake::{
     RestError, UrlJoinSnafu, apply_json_content_type, apply_query_headers, get_retry_params,
     into_query_result, parse_external_session_header, parse_service_name_header,
     query_failed_from_response, query_log_fields, query_request, query_response,
-    read_response_json, try_parse_gs_code,
+    read_query_response, try_parse_gs_code,
 };
 use reqwest::Method;
 use snafu::{OptionExt, ResultExt};
@@ -123,8 +123,9 @@ fn build_async_query_request<'a>(query_input: &QueryInput<'a>) -> query_request:
 async fn parse_submit_response(
     server_url: &str,
     response: reqwest::Response,
+    describe_only: Option<bool>,
 ) -> Result<SubmitOk, RestError> {
-    let parsed = read_response_json::<query_response::Data>(response).await?;
+    let parsed = read_query_response(response, describe_only != Some(true)).await?;
     let query_id = parsed.data.query_id.clone();
     let get_result_url = extract_result_url_from_response(server_url, &parsed)?;
     debug!(
@@ -228,7 +229,7 @@ pub async fn submit_statement_async<'a>(
                 },
             })?;
 
-    parse_submit_response(server_url, response).await
+    parse_submit_response(server_url, response, query_input.describe_only).await
 }
 
 pub(super) async fn poll_query_status(
@@ -260,7 +261,7 @@ pub(super) async fn poll_query_status(
             context: "async poll",
             ids: ids.clone(),
         })?;
-    let parsed = read_response_json::<query_response::Data>(response).await?;
+    let parsed = read_query_response(response, false).await?;
     debug!(
         success = parsed.success,
         rowset_present = parsed.data.rowset.is_some(),

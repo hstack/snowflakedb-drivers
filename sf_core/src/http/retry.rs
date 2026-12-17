@@ -571,6 +571,9 @@ where
                 last_transport_error = None;
                 let status = resp.status();
                 tracing::debug!(
+                    method = %http_ctx.method,
+                    // The query string can contain a signed chunk URL's credentials.
+                    url = %format_args!("{}{}", resp.url().origin().ascii_serialization(), resp.url().path()),
                     status = status.as_u16(),
                     attempt = retry_state.attempt,
                     "HTTP response"

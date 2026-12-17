@@ -2613,7 +2613,8 @@ async fn execute_sync_query<'a>(
         },
     })?;
 
-    let query_response = read_response_json::<query_response::Data>(response).await?;
+    let query_response =
+        read_query_response(response, query_input.describe_only != Some(true)).await?;
 
     let elapsed_ms = send_start.elapsed().as_secs_f64() * 1000.0;
     tracing::debug!(
@@ -3204,6 +3205,56 @@ where
     T: serde::de::Deserialize<'de> + Default,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+async fn read_query_response(
+    response: reqwest::Response,
+    is_submission: bool,
+) -> Result<query_response::Response, RestError> {
+    let parsed = read_response_json::<query_response::Data>(response).await?;
+    // Allowlist metadata. Raw responses can contain row data, SQL, encryption keys and signed URLs.
+    if tracing::enabled!(target: "sf_core::query_response", tracing::Level::DEBUG) {
+        let data = &parsed.data;
+        let chunks: Vec<_> = data
+            .chunks
+            .iter()
+            .flatten()
+            .map(|chunk| {
+                serde_json::json!({
+                    "url": url_for_log(&chunk.url),
+                    "rowCount": chunk.row_count,
+                    "compressedSize": chunk.compressed_size,
+                    "uncompressedSize": chunk.uncompressed_size,
+                })
+            })
+            .collect();
+        let metadata = serde_json::json!({
+            "success": parsed.success,
+            "code": try_parse_gs_code(parsed.code.as_deref()),
+            "data": {
+                "queryId": data.query_id,
+                "queryResultFormat": data.query_result_format,
+                "total": data.total,
+                "returned": data.returned,
+                "columnTypes": data.row_type.iter().flatten().map(|col| &col.type_).collect::<Vec<_>>(),
+                "rowsetBase64Length": data.rowset_base64.as_ref().map(String::len),
+                "rowsetRows": data.rowset.as_ref().map(Vec::len),
+                "chunks": chunks,
+            }
+        });
+        if is_submission && data.query_result_format.as_deref() == Some("arrow") {
+            tracing::debug!(
+                target: "sf_core::query_response",
+                inline_arrow = data.rowset_base64.as_ref().is_some_and(|s| !s.is_empty()),
+                remote_chunks = chunks.len(),
+                response = %metadata,
+                "XXXXXX Snowflake initial Arrow result (redacted)"
+            );
+        } else {
+            tracing::debug!(target: "sf_core::query_response", response = %metadata, "Snowflake query response (redacted)");
+        }
+    }
+    Ok(parsed)
 }
 
 pub(crate) async fn read_response_json<T>(

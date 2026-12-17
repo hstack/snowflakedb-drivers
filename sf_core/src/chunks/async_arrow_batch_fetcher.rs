@@ -368,6 +368,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn remote_only_chunks_arrive_once_in_order_under_memory_limit() {
+        let payloads = HashMap::from([
+            ("chunk-1".to_owned(), int64_arrow_ipc(vec![11])),
+            ("chunk-2".to_owned(), int64_arrow_ipc(vec![22])),
+            ("chunk-3".to_owned(), int64_arrow_ipc(vec![33])),
+        ]);
+        let config = PrefetchConfig {
+            prefetch_threads: 2,
+            memory_limit_mb: 1,
+            ..PrefetchConfig::default()
+        };
+        let values = tokio::time::timeout(Duration::from_secs(5), async {
+            let (reader, abort_handle) = PrefetchChunkReader::open(
+                None,
+                VecDeque::from([
+                    chunk_at("chunk-1"),
+                    chunk_at("chunk-2"),
+                    chunk_at("chunk-3"),
+                ]),
+                InMemoryChunkDownloader {
+                    payloads: Arc::new(payloads),
+                },
+                ArrowChunkParser,
+                &config,
+            )
+            .await
+            .expect("fetcher should open without an inline batch");
+            let mut fetcher = AsyncArrowBatchFetcher::new(reader, Some(abort_handle), None);
+            collect_all(&mut fetcher).await
+        })
+        .await
+        .expect("remote chunks should drain under the 1 MB memory limit");
+
+        assert_eq!(values, vec![11, 22, 33]);
+    }
+
+    #[tokio::test]
     async fn dropping_the_fetcher_abandons_a_prefetch_still_awaiting_a_download() {
         let gate = Arc::new(Semaphore::new(0));
         let (reader, abort_handle) = PrefetchChunkReader::open(

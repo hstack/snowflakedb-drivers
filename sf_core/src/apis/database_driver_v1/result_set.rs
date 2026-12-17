@@ -605,6 +605,7 @@ fn inject_external_type_metadata(schema: SchemaRef, columns: &[ColumnMetadata]) 
 async fn snapshot_reader_inputs(
     driver: &DatabaseDriverV1,
     result_handle: Handle,
+    select: impl FnOnce(&RowsetData) -> Result<RowsetData, ApiError>,
 ) -> Result<ReaderInputs, ApiError> {
     let rs_ptr = driver
         .results
@@ -615,7 +616,7 @@ async fn snapshot_reader_inputs(
     let rs = rs_ptr.lock().await;
     let nullable_flags: Vec<bool> = rs.descriptor.columns.iter().map(|c| c.nullable).collect();
     Ok(ReaderInputs {
-        data: rs.data.clone(),
+        data: select(&rs.data)?,
         http_client: rs.reader_ctx.http_client.clone(),
         prefetch_config: rs.reader_ctx.prefetch_config.clone(),
         nullable_flags: Some(nullable_flags).filter(|f| !f.is_empty()),
@@ -671,7 +672,7 @@ impl DatabaseDriverV1 {
         result_handle: Handle,
         inject_nullable: bool,
     ) -> Result<Box<dyn RecordBatchReader + Send>, ApiError> {
-        let inputs = snapshot_reader_inputs(self, result_handle).await?;
+        let inputs = snapshot_reader_inputs(self, result_handle, |data| Ok(data.clone())).await?;
         let nullable_flags = inputs.nullable_flags.as_deref().filter(|_| inject_nullable);
         let reader = build_reader_from_rowset_data(
             inputs.data,
@@ -697,7 +698,18 @@ impl DatabaseDriverV1 {
         &self,
         result_handle: Handle,
     ) -> Result<AsyncArrowBatchFetcher, ApiError> {
-        let inputs = snapshot_reader_inputs(self, result_handle).await?;
+        self.result_set_get_async_stream_with(result_handle, |data| Ok(data.clone()))
+            .await
+    }
+
+    /// Like [`Self::result_set_get_async_stream`], but `select` chooses the data
+    /// to copy under the result-set lock before any prefetch starts.
+    pub async fn result_set_get_async_stream_with(
+        &self,
+        result_handle: Handle,
+        select: impl FnOnce(&RowsetData) -> Result<RowsetData, ApiError>,
+    ) -> Result<AsyncArrowBatchFetcher, ApiError> {
+        let inputs = snapshot_reader_inputs(self, result_handle, select).await?;
         let mut fetcher = build_async_stream(
             inputs.data,
             inputs.http_client,
@@ -710,6 +722,32 @@ impl DatabaseDriverV1 {
         let schema = inject_external_type_metadata(fetcher.schema(), &inputs.columns);
         fetcher.override_schema(schema);
         Ok(fetcher)
+    }
+
+    pub async fn database_fetch_chunk_async(
+        &self,
+        connection: Handle,
+        chunks: Vec<ChunkDownloadData>,
+    ) -> Result<AsyncArrowBatchFetcher, ApiError> {
+        let conn_ptr =
+            self.connections
+                .get_obj(connection)
+                .with_context(|| InvalidArgumentSnafu {
+                    argument: "Connection handle not found".to_string(),
+                })?;
+        let reader_ctx = resolve_reader_ctx(&conn_ptr).await?;
+        build_async_stream(
+            RowsetData::ArrowMultiChunk {
+                initial_base64_opt: None,
+                chunk_download_data: chunks,
+            },
+            reader_ctx.http_client,
+            &reader_ctx.prefetch_config,
+            &self.wrapper_presets,
+            None,
+            reader_ctx.xp_backend,
+        )
+        .await
     }
 
     /// Returns chunk metadata (inline data + remote chunk URLs) for this result set.

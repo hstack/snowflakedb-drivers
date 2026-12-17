@@ -115,8 +115,8 @@ tokio-stream = "0.1"
 toml = "0.8"
 uuid = { version = "1.18", features = ["v4"] }
 base64 = "0.22.1"
-arrow = { version = ">=54.0.0, <59", features = ["ffi"] }
-arrow-ipc = ">=54.0.0, <59"
+arrow = { version = "59", features = ["ffi"] }
+arrow-ipc = "59"
 flate2 = "1.1.2"
 # `default-features = false` drops oauth2's `rustls-tls`, which is only a
 # forwarder to `reqwest/rustls-tls` -- and that pulls `__rustls-ring`, which via
@@ -202,10 +202,10 @@ regex = "1.11"
 # CRL and TLS dependencies
 rustls = { version = "0.23.20", features = ["aws_lc_rs"] }
 rustls-native-certs = "0.8"
-# Exact pin. The crates.io 0.103.16 crate requires aws-lc-rs ^1.18; the
-# workspace patch supplies 0.103.13 plus that release's distrusted-SPKI check
-# without that requirement. See sf_core/third_party/rustls-webpki.
-rustls-webpki = "=0.103.16"
+# # Exact pin. The crates.io 0.103.16 crate requires aws-lc-rs ^1.18; the
+# # workspace patch supplies 0.103.13 plus that release's distrusted-SPKI check
+# # without that requirement. See sf_core/third_party/rustls-webpki.
+# rustls-webpki = "=0.103.16"
 webpki-roots = "1.0.10"
 thiserror = "1.0.69"
 # Pin AWS-LC FIPS 3.6.0. Update this pin together with

@@ -151,6 +151,11 @@ impl PrefetchChunkReader {
             async move {
                 if let Some(chunk) = head_chunk {
                     send_result(&tx, Ok(chunk)).await?;
+                    // Schema discovery can consume the only queued download. Send it
+                    // before waiting for the reader to release its memory budget.
+                    if pipeline.tasks.is_empty() {
+                        pipeline.fill().await;
+                    }
                 }
                 pipeline.drain(&tx).await
             }
